@@ -19,8 +19,8 @@ resource "pingfederate_data_store" "pingOneDataStore" {
         }
       ]
     }
-    mask_attribute_values = false
   }
+  mask_attribute_values = false
 }
 
 resource "pingfederate_password_credential_validator" "pingOnePasswordCredentialValidatorExample" {
