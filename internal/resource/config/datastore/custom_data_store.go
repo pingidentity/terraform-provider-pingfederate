@@ -200,6 +200,10 @@ func addOptionalCustomDataStoreFields(addRequest client.DataStoreAggregation, co
 		addRequest.CustomDataStore.Id = plan.DataStoreId.ValueStringPointer()
 	}
 
+	if internaltypes.IsDefined(plan.MaskAttributeValues) {
+		addRequest.CustomDataStore.MaskAttributeValues = plan.MaskAttributeValues.ValueBoolPointer()
+	}
+
 	parentRef := customDataStorePlan["parent_ref"]
 	if internaltypes.IsNonEmptyObj(parentRef.(types.Object)) {
 		parentRef, err := resourcelink.ClientStruct(parentRef.(types.Object))
