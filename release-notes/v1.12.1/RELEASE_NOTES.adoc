@@ -1,0 +1,10 @@
+= Release Notes for v1.12.1
+:toc:
+:toclevels: 3
+:sectnums:
+
+Release Date: 2026-12-09
+
+== BUG FIXES
+* link:https://github.com/pingidentity/terraform-provider-pingfederate/commit/0cdfbd18[0cdfbd18] `resource/pingfederate_data_store`: Fixed custom data stores not sending `mask_attribute_values` to the API during creation and updates link:https://github.com/pingidentity/terraform-provider-pingfederate/pull/654[#654]
+
