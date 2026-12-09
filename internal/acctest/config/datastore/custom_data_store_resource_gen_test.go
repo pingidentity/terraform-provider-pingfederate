@@ -351,7 +351,7 @@ resource "pingfederate_data_store" "example" {
       id = "com.pingidentity.pf.datastore.other.RestDataSourceDriver"
     }
   }
-  mask_attribute_values = false
+  mask_attribute_values = true
 }
 data "pingfederate_data_store" "example" {
   data_store_id = pingfederate_data_store.example.id
@@ -385,6 +385,7 @@ func customDataStore_CheckComputedValuesComplete() resource.TestCheckFunc {
 		resource.TestCheckResourceAttr("pingfederate_data_store.example", "custom_data_store.configuration.tables_all.#", "3"),
 		resource.TestCheckResourceAttr("pingfederate_data_store.example", "id", customStoreId),
 		resource.TestCheckResourceAttr("pingfederate_data_store.example", "custom_data_store.type", "CUSTOM"),
+		resource.TestCheckResourceAttr("pingfederate_data_store.example", "mask_attribute_values", "true"),
 	)
 }
 

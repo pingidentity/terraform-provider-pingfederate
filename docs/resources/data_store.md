@@ -180,8 +180,8 @@ resource "pingfederate_data_store" "pingOneDataStore" {
         }
       ]
     }
-    mask_attribute_values = false
   }
+  mask_attribute_values = false
 }
 ```
 
