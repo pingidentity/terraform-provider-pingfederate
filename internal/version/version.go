@@ -134,6 +134,17 @@ func getLatestPatchForMajorMinorVersion(majorMinorVersionString string) (string,
 	return string(sortedVersions[versionIndex]), respDiags
 }
 
+func normalizeUnrecognizedPatch(versionString, majorMinorVersionString string) (string, diag.Diagnostics) {
+	normalizedVersion, diags := getLatestPatchForMajorMinorVersion(majorMinorVersionString)
+	if diags.HasError() || !IsValid(normalizedVersion) {
+		diags.AddAttributeWarning(
+			path.Root("product_version"),
+			"Unrecognized PingFederate patch version in 'product_version' field or 'PINGFEDERATE_PROVIDER_PRODUCT_VERSION' environment variable",
+			"PingFederate patch version '"+versionString+"' is not recognized by this version of the PingFederate terraform provider. Assuming the latest patch version supported by the provider: '"+normalizedVersion+"'")
+	}
+	return normalizedVersion, diags
+}
+
 func Parse(versionString string) (SupportedVersion, diag.Diagnostics) {
 	var diags diag.Diagnostics
 	if len(versionString) == 0 {
@@ -176,15 +187,11 @@ func Parse(versionString string) (SupportedVersion, diag.Diagnostics) {
 				"PingFederate version '"+versionString+"' is not supported in this version of the PingFederate terraform provider.\n"+getSortedVersionsMessage())
 			return "", diags
 		}
-		// The major-minor version is valid, only the patch is invalid. Warn but do not fail, assume the lastest patch version
+		// The major-minor version is valid, only the patch is unrecognized.
+		// Normalize to the latest known patch so comparisons can use the static version list.
 		var respDiags diag.Diagnostics
-		originalVersionString := versionString
-		versionString, respDiags = getLatestPatchForMajorMinorVersion(majorMinorVersionString)
+		versionString, respDiags = normalizeUnrecognizedPatch(versionString, majorMinorVersionString)
 		diags.Append(respDiags...)
-		diags.AddAttributeWarning(
-			path.Root("product_version"),
-			"Unrecognized PingFederate patch version in 'product_version' field or 'PINGFEDERATE_PROVIDER_PRODUCT_VERSION' environment variable",
-			"PingFederate patch version '"+originalVersionString+"' is not recognized by this version of the PingFederate terraform provider. Assuming the latest patch version supported by the provider: '"+versionString+"'")
 	}
 	return SupportedVersion(versionString), diags
 }
