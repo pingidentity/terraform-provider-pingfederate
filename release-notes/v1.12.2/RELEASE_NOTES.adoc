@@ -1,0 +1,13 @@
+= Release Notes for v1.12.2
+:toc:
+:toclevels: 3
+:sectnums:
+
+Release Date: 2026-12-17
+
+== NOTES
+* link:https://github.com/pingidentity/terraform-provider-pingfederate/commit/a8f62621[a8f62621] bump `go.opentelemetry.io/otel/sdk` 1.45.0 => 1.47.0 link:https://github.com/pingidentity/terraform-provider-pingfederate/pull/651[#651]
+* link:https://github.com/pingidentity/terraform-provider-pingfederate/commit/51016aa6[51016aa6] bump `github.com/klauspost/compress` 1.18.7 => 1.20.2 link:https://github.com/pingidentity/terraform-provider-pingfederate/pull/656[#656]
+* link:https://github.com/pingidentity/terraform-provider-pingfederate/commit/c160b242[c160b242] bump `github.com/go-openapi/swag/yamlutils` 0.26.0 => 0.27.1 link:https://github.com/pingidentity/terraform-provider-pingfederate/pull/657[#657]
+* link:https://github.com/pingidentity/terraform-provider-pingfederate/commit/f8cdf8ad[f8cdf8ad] bump `github.com/pingidentity/pingfederate-go-client/v1300` 1300.0.0 => 1300.1.1 link:https://github.com/pingidentity/terraform-provider-pingfederate/pull/661[#661]
+* link:https://github.com/pingidentity/terraform-provider-pingfederate/commit/f8cdf8ad[f8cdf8ad] bump Go 1.25.8 => 1.26.0 link:https://github.com/pingidentity/terraform-provider-pingfederate/pull/661[#661]
