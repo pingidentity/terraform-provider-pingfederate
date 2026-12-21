@@ -574,6 +574,12 @@ func (p *pingfederateProvider) Configure(ctx context.Context, req provider.Confi
 		// Validate the PingFederate version
 		parsedProductVersion, diags = version.Parse(productVersion)
 		resp.Diagnostics.Append(diags...)
+		if !diags.HasError() && diags.WarningsCount() == 0 && productVersion != string(parsedProductVersion) {
+			tflog.Info(ctx, "Normalized PingFederate product version to the latest supported patch", map[string]interface{}{
+				"configured_version": productVersion,
+				"normalized_version": string(parsedProductVersion),
+			})
+		}
 	}
 
 	// Optional attributes
