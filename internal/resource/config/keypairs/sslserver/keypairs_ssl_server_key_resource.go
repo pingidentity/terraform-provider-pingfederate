@@ -30,8 +30,9 @@ import (
 
 // Ensure the implementation satisfies the expected interfaces.
 var (
-	_ resource.Resource              = &keypairsSslServerKeyResource{}
-	_ resource.ResourceWithConfigure = &keypairsSslServerKeyResource{}
+	_ resource.Resource                 = &keypairsSslServerKeyResource{}
+	_ resource.ResourceWithConfigure    = &keypairsSslServerKeyResource{}
+	_ resource.ResourceWithUpgradeState = &keypairsSslServerKeyResource{}
 
 	customId    = "key_id"
 	createMutex sync.Mutex
@@ -83,6 +84,8 @@ type keypairsSslServerKeyResourceModel struct {
 func (r *keypairsSslServerKeyResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "Resource to create and manage ssl server key pairs.",
+		// Version 1 made file_data and password write-only
+		Version: 1,
 		Attributes: map[string]schema.Attribute{
 			"key_id": schema.StringAttribute{
 				Description: "The persistent, unique ID for the certificate. It can be any combination of `[a-z0-9._-]`. This property is system-assigned if not specified. This field is immutable and will trigger a replace plan if changed.",
@@ -98,11 +101,11 @@ func (r *keypairsSslServerKeyResource) Schema(ctx context.Context, req resource.
 				},
 			},
 			"file_data": schema.StringAttribute{
-				Description: "Base-64 encoded PKCS12 or PEM file data. In the case of PEM, the raw (non-base-64) data is also accepted. In BCFIPS mode, only PEM with PBES2 and AES or Triple DES encryption is accepted and 128-bit salt is required. If not configured, the new key will be generated. This field is immutable and will trigger a replace plan if changed.",
+				Description: "Base-64 encoded PKCS12 or PEM file data. In the case of PEM, the raw (non-base-64) data is also accepted. In BCFIPS mode, only PEM with PBES2 and AES or Triple DES encryption is accepted and 128-bit salt is required. If not configured, the new key will be generated. This field is write-only, and ephemeral values are accepted. Changing this field will not trigger a replace plan. To import a different key pair, a new key ID must be specified.",
 				Optional:    true,
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.RequiresReplace(),
-				},
+				// Not marked Sensitive: write-only values are never displayed, and adding the mark would cause an
+				// in-place update for state from earlier versions when planning with -refresh=false
+				WriteOnly: true,
 				Validators: []validator.String{
 					stringvalidator.LengthAtLeast(1),
 				},
@@ -118,12 +121,10 @@ func (r *keypairsSslServerKeyResource) Schema(ctx context.Context, req resource.
 				},
 			},
 			"password": schema.StringAttribute{
-				Description: "Password for the file. In BCFIPS mode, the password must be at least 14 characters. Must be configured if `file_data` is set, otherwise cannot be configured. This field is immutable and will trigger a replace plan if changed.",
+				Description: "Password for the file. In BCFIPS mode, the password must be at least 14 characters. Must be configured if `file_data` is set, otherwise cannot be configured. This field is write-only, and ephemeral values are accepted. Changing this field will not trigger a replace plan. To import a different key pair, a new key ID must be specified.",
 				Optional:    true,
 				Sensitive:   true,
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.RequiresReplace(),
-				},
+				WriteOnly:   true,
 				Validators: []validator.String{
 					stringvalidator.LengthAtLeast(1),
 				},
@@ -327,6 +328,23 @@ func (r *keypairsSslServerKeyResource) Schema(ctx context.Context, req resource.
 	id.ToSchema(&resp.Schema)
 }
 
+// UpgradeState removes file_data and password values stored by provider versions where they were not write-only.
+func (r *keypairsSslServerKeyResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	var schemaResp resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &schemaResp)
+	return map[int64]resource.StateUpgrader{
+		0: {
+			// Attribute types are unchanged from version 0
+			PriorSchema: &schemaResp.Schema,
+			StateUpgrader: func(ctx context.Context, req resource.UpgradeStateRequest, resp *resource.UpgradeStateResponse) {
+				resp.State.Raw = req.State.Raw
+				resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("file_data"), types.StringNull())...)
+				resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("password"), types.StringNull())...)
+			},
+		},
+	}
+}
+
 func (r *keypairsSslServerKeyResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	var plan *keypairsSslServerKeyResourceModel
 	var config *keypairsSslServerKeyResourceModel
@@ -336,9 +354,15 @@ func (r *keypairsSslServerKeyResource) ModifyPlan(ctx context.Context, req resou
 		return
 	}
 
-	if internaltypes.IsDefined(plan.FileData) {
+	// Write-only values are always null in the plan, so file_data and password must be read from config.
+	// If file_data is not known yet, validation happens when the plan is re-evaluated during apply.
+	if config.FileData.IsUnknown() {
+		return
+	}
+
+	if !config.FileData.IsNull() {
 		// The key will be imported from file_data
-		if plan.Password.IsNull() {
+		if config.Password.IsNull() {
 			resp.Diagnostics.AddAttributeError(
 				path.Root("password"),
 				providererror.InvalidAttributeConfiguration,
@@ -418,7 +442,7 @@ func (r *keypairsSslServerKeyResource) ModifyPlan(ctx context.Context, req resou
 				providererror.InvalidAttributeConfiguration,
 				"format cannot be configured when file_data is not set")
 		}
-		if internaltypes.IsDefined(plan.Password) {
+		if internaltypes.IsDefined(config.Password) {
 			resp.Diagnostics.AddAttributeError(
 				path.Root("password"),
 				providererror.InvalidAttributeConfiguration,
@@ -610,6 +634,9 @@ func (r *keypairsSslServerKeyResource) Create(ctx context.Context, req resource.
 
 	// Read Terraform plan data into the model
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
+	// Write-only values are only available in config
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("file_data"), &data.FileData)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("password"), &data.Password)...)
 
 	if resp.Diagnostics.HasError() {
 		return
