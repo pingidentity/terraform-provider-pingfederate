@@ -55,6 +55,14 @@ var (
 	customId = "client_id"
 )
 
+// oauthClientResourceModel extends the model shared with the data source with the
+// write-only client secret attributes, which only exist on the resource.
+type oauthClientResourceModel struct {
+	oauthClientModel
+	ClientSecretWo        types.String `tfsdk:"client_secret_wo"`
+	ClientSecretWoVersion types.Int64  `tfsdk:"client_secret_wo_version"`
+}
+
 // OauthClientResource is a helper function to simplify the provider implementation.
 func OauthClientResource() resource.Resource {
 	return &oauthClientResource{}
@@ -834,6 +842,23 @@ func (r *oauthClientResource) Schema(ctx context.Context, req resource.SchemaReq
 					int64planmodifier.UseNonNullStateForUnknown(),
 				},
 			},
+			"client_secret_wo": schema.StringAttribute{
+				Description: "Write-only client secret for Basic Authentication, for use when `client_auth.type` is `SECRET`. The value is sent to PingFederate when the client is created and when `client_secret_wo_version` changes, and is never stored in the plan or state. Must be set together with `client_secret_wo_version`. Cannot be set together with `client_auth.secret` or `client_auth.encrypted_secret`. Requires Terraform 1.11 or later.",
+				Optional:    true,
+				Sensitive:   true,
+				WriteOnly:   true,
+				Validators: []validator.String{
+					stringvalidator.LengthAtLeast(1),
+					stringvalidator.AlsoRequires(path.MatchRoot("client_secret_wo_version")),
+				},
+			},
+			"client_secret_wo_version": schema.Int64Attribute{
+				Description: "Version of `client_secret_wo`. Because write-only values are not stored in state, the provider sends `client_secret_wo` to PingFederate on update only when this value changes. Change it to rotate the client secret. Must be set together with `client_secret_wo`.",
+				Optional:    true,
+				Validators: []validator.Int64{
+					int64validator.AlsoRequires(path.MatchRoot("client_secret_wo")),
+				},
+			},
 			"client_secret_changed_time": schema.StringAttribute{
 				Description: "The time at which the client secret was last changed.",
 				Computed:    true,
@@ -1026,7 +1051,7 @@ func (r *oauthClientResource) Configure(_ context.Context, req resource.Configur
 }
 
 func (r *oauthClientResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var model *oauthClientModel
+	var model *oauthClientResourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &model)...)
 	if model == nil {
 		return
@@ -1103,13 +1128,33 @@ func (r *oauthClientResource) ValidateConfig(ctx context.Context, req resource.V
 						"client_cert_issuer_dn must be defined when client_auth.type is configured to \"CERTIFICATE\".")
 				}
 			case "SECRET":
-				if clientAuthAttributes["secret"].IsNull() && clientAuthAttributes["encrypted_secret"].IsNull() {
+				if clientAuthAttributes["secret"].IsNull() && clientAuthAttributes["encrypted_secret"].IsNull() && model.ClientSecretWo.IsNull() {
 					resp.Diagnostics.AddAttributeError(
 						path.Root("client_auth"),
 						providererror.InvalidAttributeConfiguration,
-						"client_auth.secret or client_auth.encrypted_secret must be defined when client_auth.type is configured to \"SECRET\".")
+						"client_auth.secret, client_auth.encrypted_secret or client_secret_wo must be defined when client_auth.type is configured to \"SECRET\".")
 				}
 			}
+		}
+	}
+
+	// Write-only client secret validation
+	if !model.ClientSecretWo.IsNull() && !model.ClientAuth.IsUnknown() {
+		clientAuthType := types.StringNull()
+		if !model.ClientAuth.IsNull() {
+			clientAuthType = clientAuthAttributes["type"].(types.String)
+		}
+		if !clientAuthType.IsUnknown() && clientAuthType.ValueString() != "SECRET" {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("client_secret_wo"),
+				providererror.InvalidAttributeConfiguration,
+				"client_secret_wo can only be configured when client_auth.type is configured to \"SECRET\".")
+		}
+		if !model.ClientAuth.IsNull() && (!clientAuthAttributes["secret"].IsNull() || !clientAuthAttributes["encrypted_secret"].IsNull()) {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("client_secret_wo"),
+				providererror.InvalidAttributeConfiguration,
+				"client_secret_wo cannot be configured together with client_auth.secret or client_auth.encrypted_secret.")
 		}
 	}
 
@@ -1254,8 +1299,8 @@ func (r *oauthClientResource) ValidateConfig(ctx context.Context, req resource.V
 }
 
 func (r *oauthClientResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	var plan *oauthClientModel
-	var state *oauthClientModel
+	var plan *oauthClientResourceModel
+	var state *oauthClientResourceModel
 	var diags diag.Diagnostics
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -1300,6 +1345,19 @@ func (r *oauthClientResource) ModifyPlan(ctx context.Context, req resource.Modif
 		}
 		plan.ClientAuth, diags = types.ObjectValue(clientAuthAttrType, clientAuthAttrs)
 		resp.Diagnostics.Append(diags...)
+	}
+
+	// When a new write-only client secret will be sent, PingFederate returns a new encrypted secret,
+	// so the encrypted secret from the prior state must not be carried over into the plan
+	if internaltypes.IsDefined(plan.ClientAuth) && state != nil && !plan.ClientSecretWoVersion.Equal(state.ClientSecretWoVersion) {
+		var clientSecretWo types.String
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("client_secret_wo"), &clientSecretWo)...)
+		if !clientSecretWo.IsNull() {
+			clientAuthAttrs := plan.ClientAuth.Attributes()
+			clientAuthAttrs["encrypted_secret"] = types.StringUnknown()
+			plan.ClientAuth, diags = types.ObjectValue(clientAuthAttrType, clientAuthAttrs)
+			resp.Diagnostics.Append(diags...)
+		}
 	}
 
 	// If the new plan doesn't match the state, invalidate any last-changed time values
@@ -1414,6 +1472,16 @@ func grantTypes(grantTypesSet types.Set) []string {
 		grantTypesSlice = append(grantTypesSlice, grantType.(types.String).ValueString())
 	}
 	return grantTypesSlice
+}
+
+// addClientSecretWo sets the write-only client secret on the request. The encrypted secret is cleared
+// so that PingFederate stores the new secret instead of keeping the previous one.
+func addClientSecretWo(request *client.Client, clientSecretWo types.String) {
+	if request.ClientAuth == nil || !internaltypes.IsNonEmptyString(clientSecretWo) {
+		return
+	}
+	request.ClientAuth.Secret = clientSecretWo.ValueStringPointer()
+	request.ClientAuth.EncryptedSecret = nil
 }
 
 func addOptionalOauthClientFields(addRequest *client.Client, model oauthClientModel) error {
@@ -1638,20 +1706,24 @@ func addOptionalOauthClientFields(addRequest *client.Client, model oauthClientMo
 }
 
 func (r *oauthClientResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan oauthClientModel
+	var plan oauthClientResourceModel
+	var clientSecretWo types.String
 
 	diags := req.Plan.Get(ctx, &plan)
 	resp.Diagnostics.Append(diags...)
+	// Write-only values are only available in the configuration
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("client_secret_wo"), &clientSecretWo)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	createOauthClient := client.NewClient(plan.ClientId.ValueString(), grantTypes(plan.GrantTypes), plan.Name.ValueString())
-	err := addOptionalOauthClientFields(createOauthClient, plan)
+	err := addOptionalOauthClientFields(createOauthClient, plan.oauthClientModel)
 	if err != nil {
 		resp.Diagnostics.AddError(providererror.InternalProviderError, "Failed to add optional properties to add request for OAuth Client: "+err.Error())
 		return
 	}
+	addClientSecretWo(createOauthClient, clientSecretWo)
 
 	apiCreateOauthClient := r.apiClient.OauthClientsAPI.CreateOauthClient(config.AuthContext(ctx, r.providerConfig))
 	apiCreateOauthClient = apiCreateOauthClient.Body(*createOauthClient)
@@ -1662,10 +1734,12 @@ func (r *oauthClientResource) Create(ctx context.Context, req resource.CreateReq
 	}
 
 	// Read the response into the state
-	var state oauthClientModel
+	var state oauthClientResourceModel
 
-	diags = readOauthClientResponse(ctx, oauthClientResponse, &plan, &state, r.providerConfig.ProductVersion, false)
+	diags = readOauthClientResponse(ctx, oauthClientResponse, &plan.oauthClientModel, &state.oauthClientModel, r.providerConfig.ProductVersion, false)
 	resp.Diagnostics.Append(diags...)
+	state.ClientSecretWo = types.StringNull()
+	state.ClientSecretWoVersion = plan.ClientSecretWoVersion
 	diags = resp.State.Set(ctx, state)
 	resp.Diagnostics.Append(diags...)
 }
@@ -1674,7 +1748,7 @@ func (r *oauthClientResource) Read(ctx context.Context, req resource.ReadRequest
 	isImportRead, diags := importprivatestate.IsImportRead(ctx, req, resp)
 	resp.Diagnostics.Append(diags...)
 
-	var state oauthClientModel
+	var state oauthClientResourceModel
 
 	diags = req.State.Get(ctx, &state)
 	resp.Diagnostics.Append(diags...)
@@ -1694,7 +1768,8 @@ func (r *oauthClientResource) Read(ctx context.Context, req resource.ReadRequest
 	}
 
 	// Read the response into the state
-	diags = readOauthClientResponse(ctx, apiReadOauthClient, &state, &state, r.providerConfig.ProductVersion, isImportRead)
+	// client_secret_wo stays null and client_secret_wo_version is kept from the prior state
+	diags = readOauthClientResponse(ctx, apiReadOauthClient, &state.oauthClientModel, &state.oauthClientModel, r.providerConfig.ProductVersion, isImportRead)
 	resp.Diagnostics.Append(diags...)
 
 	// Set refreshed state
@@ -1705,19 +1780,31 @@ func (r *oauthClientResource) Read(ctx context.Context, req resource.ReadRequest
 // Update updates the resource and sets the updated Terraform state on success.
 func (r *oauthClientResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 
-	var plan oauthClientModel
+	var plan, priorState oauthClientResourceModel
 	diags := req.Plan.Get(ctx, &plan)
 	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &priorState)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	updateOauthClient := r.apiClient.OauthClientsAPI.UpdateOauthClient(config.AuthContext(ctx, r.providerConfig), plan.ClientId.ValueString())
 	createUpdateRequest := client.NewClient(plan.ClientId.ValueString(), grantTypes(plan.GrantTypes), plan.Name.ValueString())
-	err := addOptionalOauthClientFields(createUpdateRequest, plan)
+	err := addOptionalOauthClientFields(createUpdateRequest, plan.oauthClientModel)
 	if err != nil {
 		resp.Diagnostics.AddError(providererror.InternalProviderError, "Failed to add optional properties to add request for the OAuth Client: "+err.Error())
 		return
+	}
+
+	// Write-only values are not stored, so the secret is only sent when its version changes.
+	// Otherwise the encrypted secret from the prior state is sent and the current secret is kept.
+	if !plan.ClientSecretWoVersion.Equal(priorState.ClientSecretWoVersion) {
+		var clientSecretWo types.String
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("client_secret_wo"), &clientSecretWo)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		addClientSecretWo(createUpdateRequest, clientSecretWo)
 	}
 
 	updateOauthClient = updateOauthClient.Body(*createUpdateRequest)
@@ -1728,9 +1815,11 @@ func (r *oauthClientResource) Update(ctx context.Context, req resource.UpdateReq
 	}
 
 	// Read the response
-	var state oauthClientModel
-	diags = readOauthClientResponse(ctx, updateOauthClientResponse, &plan, &state, r.providerConfig.ProductVersion, false)
+	var state oauthClientResourceModel
+	diags = readOauthClientResponse(ctx, updateOauthClientResponse, &plan.oauthClientModel, &state.oauthClientModel, r.providerConfig.ProductVersion, false)
 	resp.Diagnostics.Append(diags...)
+	state.ClientSecretWo = types.StringNull()
+	state.ClientSecretWoVersion = plan.ClientSecretWoVersion
 
 	// Update computed values
 	diags = resp.State.Set(ctx, &state)
@@ -1739,7 +1828,7 @@ func (r *oauthClientResource) Update(ctx context.Context, req resource.UpdateReq
 
 func (r *oauthClientResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	// Retrieve values from state
-	var state oauthClientModel
+	var state oauthClientResourceModel
 	diags := req.State.Get(ctx, &state)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {

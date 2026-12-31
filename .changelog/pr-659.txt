@@ -1,0 +1,3 @@
+```release-note:enhancement
+`resource/pingfederate_oauth_client`: Added write-only `client_secret_wo` and `client_secret_wo_version` attributes, so that a client secret (for example from an ephemeral resource) can be set without being stored in the plan or state. Requires Terraform 1.11 or later.
+```
