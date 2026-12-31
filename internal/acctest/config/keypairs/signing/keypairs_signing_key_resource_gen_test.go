@@ -94,6 +94,16 @@ func TestAccKeypairsSigningKey_FileDataMinimalMaximal(t *testing.T) {
 				Check:  keypairsSigningKey_CheckComputedValuesImportMinimal(),
 			},
 			{
+				// file_data and password are write-only, so changing them should not produce a plan
+				PreConfig: func() {
+					if fileDataInitial == fileDataUpdated {
+						t.Fatal("PF_TF_ACC_TEST_SIGNING_KEY_KEYSTORE_1 and PF_TF_ACC_TEST_SIGNING_KEY_KEYSTORE_2 must be different")
+					}
+				},
+				Config:   keypairsSigningKey_ImportMinimalHCLWithSecrets(fileDataUpdated, "2FederateM0reUpdated"),
+				PlanOnly: true,
+			},
+			{
 				// Update with a complete model - this should cause a full replacement
 				Config: keypairsSigningKey_ImportCompleteHCL(),
 				Check:  keypairsSigningKey_CheckComputedValuesImportComplete(),
@@ -149,18 +159,22 @@ data "pingfederate_keypairs_signing_key" "example" {
 
 // Minimal HCL with only required values set
 func keypairsSigningKey_ImportMinimalHCL() string {
+	return keypairsSigningKey_ImportMinimalHCLWithSecrets(fileDataInitial, "2FederateM0re")
+}
+
+func keypairsSigningKey_ImportMinimalHCLWithSecrets(fileData, password string) string {
 	return fmt.Sprintf(`
 resource "pingfederate_keypairs_signing_key" "example" {
   key_id    = "%s"
   file_data = "%s"
-  password  = "2FederateM0re"
+  password  = "%s"
 }
 
 data "pingfederate_keypairs_signing_key" "example" {
   depends_on = [pingfederate_keypairs_signing_key.example]
   key_id     = pingfederate_keypairs_signing_key.example.key_id
 }
-`, keypairsSigningKeyImportKeyId, fileDataInitial)
+`, keypairsSigningKeyImportKeyId, fileData, password)
 }
 
 // Maximal HCL with all values set where possible
@@ -250,7 +264,11 @@ func keypairsSigningKey_CheckComputedValuesGenerateComplete() resource.TestCheck
 
 // Validate any computed values when applying minimal HCL
 func keypairsSigningKey_CheckComputedValuesImportMinimal() resource.TestCheckFunc {
-	testChecks := []resource.TestCheckFunc{}
+	testChecks := []resource.TestCheckFunc{
+		// Write-only values must not be stored in state
+		resource.TestCheckNoResourceAttr("pingfederate_keypairs_signing_key.example", "file_data"),
+		resource.TestCheckNoResourceAttr("pingfederate_keypairs_signing_key.example", "password"),
+	}
 	for _, prefix := range []string{"", "data."} {
 		testChecks = append(testChecks,
 			resource.TestCheckResourceAttr(prefix+"pingfederate_keypairs_signing_key.example", "id", keypairsSigningKeyImportKeyId),
@@ -277,7 +295,11 @@ func keypairsSigningKey_CheckComputedValuesImportMinimal() resource.TestCheckFun
 
 // Validate any computed values when applying complete HCL
 func keypairsSigningKey_CheckComputedValuesImportComplete() resource.TestCheckFunc {
-	testChecks := []resource.TestCheckFunc{}
+	testChecks := []resource.TestCheckFunc{
+		// Write-only values must not be stored in state
+		resource.TestCheckNoResourceAttr("pingfederate_keypairs_signing_key.example", "file_data"),
+		resource.TestCheckNoResourceAttr("pingfederate_keypairs_signing_key.example", "password"),
+	}
 	for _, prefix := range []string{"", "data."} {
 		testChecks = append(testChecks,
 			resource.TestCheckResourceAttr(prefix+"pingfederate_keypairs_signing_key.example", "id", keypairsSigningKeyImportKeyId),

@@ -6,7 +6,7 @@ The PingFederate Terraform provider is a plugin for [Terraform](https://www.terr
 Provider documentation can be found on the [Terraform registry](https://registry.terraform.io/providers/pingidentity/pingfederate/latest), and in the [PingFederate getting started guide](https://terraform.pingidentity.com/getting-started/pingfederate/) at [terraform.pingidentity.com](https://terraform.pingidentity.com).
 
 ## Requirements
-* Terraform 1.4+
+* Terraform 1.11+
 * Go 1.21+ (for local development builds)
 
 ## Useful Links
